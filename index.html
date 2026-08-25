@@ -58,6 +58,11 @@
 
     <div id="conn-status" class="conn-status hidden"></div>
 
+    <div class="type-tabs">
+      <button class="type-tab active" data-type="audiobook">Audiobooks</button>
+      <button class="type-tab" data-type="ebook">Ebooks</button>
+    </div>
+
     <div id="search-bar" class="search-bar hidden">
       <input id="search-input" type="text" placeholder="Search title or teller&hellip;" autocapitalize="off" autocorrect="off" spellcheck="false">
       <div class="filter-chips">
@@ -92,7 +97,6 @@
 
     <div id="library-list" class="library-list"></div>
     <p class="tagline">The Wheel weaves as the Wheel wills.</p>
-    <p id="app-version" class="app-version"></p>
   </section>
 
   <!-- AUTHOR BOOKS -->
@@ -173,6 +177,130 @@
     </div>
   </section>
 
+  <!-- READER -->
+  <section id="view-reader" class="view">
+    <header class="topbar">
+      <button id="btn-reader-back" class="icon-btn" aria-label="Back to the Pattern">&#8592;</button>
+      <h1 id="reader-title">Title</h1>
+      <div class="topbar-actions">
+        <button id="btn-reader-search" class="icon-btn" aria-label="Search this book">&#128269;</button>
+        <button id="btn-reader-toc" class="icon-btn" aria-label="Table of contents">&#9776;</button>
+        <button id="btn-reader-bookmark" class="icon-btn" aria-label="Bookmark this page">&#9825;</button>
+        <button id="btn-reader-settings" class="icon-btn" aria-label="Reading settings">&#9881;</button>
+      </div>
+    </header>
+
+    <div id="reader-conn-status" class="conn-status inline hidden"></div>
+
+    <div id="reader-viewport" class="reader-viewport">
+      <div id="reader-pane" class="reader-pane"></div>
+      <button id="reader-tap-prev" class="reader-tap-zone reader-tap-prev" aria-label="Previous page"></button>
+      <button id="reader-tap-next" class="reader-tap-zone reader-tap-next" aria-label="Next page"></button>
+      <div id="highlight-picker" class="highlight-picker hidden">
+        <button class="highlight-swatch" data-color="#e8c979" style="background:#e8c979"></button>
+        <button class="highlight-swatch" data-color="#7fc7d9" style="background:#7fc7d9"></button>
+        <button class="highlight-swatch" data-color="#b5473f" style="background:#b5473f"></button>
+        <button class="highlight-swatch" data-color="#7fb87f" style="background:#7fb87f"></button>
+        <button id="btn-dictionary-lookup" class="highlight-lookup">Define</button>
+      </div>
+    </div>
+
+    <div class="reader-footer">
+      <span id="reader-progress-label" class="reader-progress-label">0%</span>
+      <input id="reader-progress-scrub" type="range" min="0" max="1000" value="0" step="1">
+      <span id="reader-time-left" class="reader-time-left"></span>
+    </div>
+
+    <button id="btn-reader-keep-offline" class="btn secondary keep-offline-btn hidden">Keep this book offline</button>
+  </section>
+
+  <!-- READER: settings drawer -->
+  <div id="modal-reader-settings" class="modal hidden">
+    <div class="modal-card">
+      <h2>Reading Settings</h2>
+      <div class="field-box">
+        <label>Text size</label>
+        <div class="stepper-row">
+          <button id="btn-font-smaller" class="btn secondary stepper-btn" aria-label="Smaller text">A-</button>
+          <span id="font-size-label" class="stepper-value">100%</span>
+          <button id="btn-font-larger" class="btn secondary stepper-btn" aria-label="Larger text">A+</button>
+        </div>
+      </div>
+      <div class="field-box">
+        <label for="font-family-select">Typeface</label>
+        <select id="font-family-select">
+          <option value="serif" selected>Serif</option>
+          <option value="sans">Sans-serif</option>
+        </select>
+      </div>
+      <div class="field-box">
+        <label>Line spacing</label>
+        <div class="stepper-row">
+          <button id="btn-spacing-smaller" class="btn secondary stepper-btn" aria-label="Tighter spacing">-</button>
+          <span id="line-spacing-label" class="stepper-value">130%</span>
+          <button id="btn-spacing-larger" class="btn secondary stepper-btn" aria-label="Looser spacing">+</button>
+        </div>
+      </div>
+      <div class="field-box">
+        <label>Theme</label>
+        <div class="theme-swatch-row">
+          <button class="theme-swatch parchment-theme" data-theme="parchment" aria-label="Parchment theme"></button>
+          <button class="theme-swatch night-theme" data-theme="night" aria-label="Night theme"></button>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-close-reader-settings" class="btn primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- READER: table of contents -->
+  <div id="modal-reader-toc" class="modal hidden">
+    <div class="modal-card">
+      <h2>Table of Contents</h2>
+      <ul id="reader-toc-list" class="chapter-list"></ul>
+      <div class="modal-actions">
+        <button id="btn-close-reader-toc" class="btn primary">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- READER: bookmarks -->
+  <div id="modal-reader-bookmarks" class="modal hidden">
+    <div class="modal-card">
+      <h2>Bookmarks</h2>
+      <ul id="reader-bookmarks-list" class="chapter-list"></ul>
+      <p id="reader-bookmarks-empty" class="muted hidden">No bookmarks yet -- tap the heart icon while reading to place one.</p>
+      <div class="modal-actions">
+        <button id="btn-close-reader-bookmarks" class="btn primary">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- READER: in-book search -->
+  <div id="modal-reader-search" class="modal hidden">
+    <div class="modal-card">
+      <h2>Search This Book</h2>
+      <input id="reader-search-input" type="text" placeholder="Find a word or phrase&hellip;" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <div id="reader-search-status" class="muted"></div>
+      <ul id="reader-search-results" class="chapter-list"></ul>
+      <div class="modal-actions">
+        <button id="btn-close-reader-search" class="btn primary">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- READER: dictionary popup -->
+  <div id="modal-reader-dictionary" class="modal hidden">
+    <div class="modal-card">
+      <h2 id="dictionary-word">Word</h2>
+      <div id="dictionary-body" class="muted">Looking it up&hellip;</div>
+      <div class="modal-actions">
+        <button id="btn-close-reader-dictionary" class="btn primary">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MINI PLAYER DOCK -->
   <div id="mini-player" class="mini-player hidden">
     <div class="mini-progress"><div id="mini-progress-fill" class="mini-progress-fill"></div></div>
@@ -188,7 +316,7 @@
   <div id="modal-add" class="modal hidden">
     <div class="modal-card">
       <h2>Weave a New Thread</h2>
-      <p class="modal-hint">Choose one whole audiobook file, or every chapter file at once. Chapter marks inside a file are read automatically.</p>
+      <p class="modal-hint">Choose one whole audiobook file, every chapter file at once, or a single EPUB. Chapter marks inside an audio file are read automatically.</p>
       <input id="file-input" type="file" multiple>
       <div id="probe-status" class="probe-status hidden">Reading the threads...</div>
       <div id="picked-files" class="picked-files"></div>
@@ -244,6 +372,9 @@
       </div>
       <pre id="computer-log-box" class="log-box hidden"></pre>
 
+      <h3 class="settings-h">Version</h3>
+      <p id="app-version" class="app-version"></p>
+
       <div class="modal-actions">
         <button id="btn-close-settings" class="btn primary">Done</button>
       </div>
@@ -282,5 +413,8 @@
 <script src="metadata.js"></script>
 <script src="app.js"></script>
 <script src="computer.js"></script>
+<script src="vendor/epubjs/jszip.min.js"></script>
+<script src="vendor/epubjs/epub.min.js"></script>
+<script src="reader.js"></script>
 </body>
 </html>

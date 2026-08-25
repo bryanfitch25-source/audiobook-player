@@ -72,9 +72,13 @@ const PCLink = (() => {
   }
 
   /* Fire-and-forget by design: a progress push that fails (signal drop mid-
-   * listen) shouldn't interrupt playback or retry-storm the server. The next
-   * periodic push a few seconds later covers for it. */
-  async function pushProgress(serverId, currentTime, currentChapterIndex) {
+   * listen, or mid-read) shouldn't interrupt playback/reading or retry-storm
+   * the server. The next periodic push a few seconds later covers for it.
+   * `payload` is either an audiobook's {currentTime, currentChapterIndex} or
+   * an ebook's {cfi, percent, bookmarks, highlights} -- this function itself
+   * doesn't need to know which, it just forwards whatever it's given to the
+   * one progress route that already branches on the same shape. */
+  async function pushProgress(serverId, payload) {
     if (!baseUrl) return;
     // Updated in the local catalog cache immediately, not just pushed to the
     // server -- anything rendered from getCatalog() (the author page, the
@@ -82,12 +86,12 @@ const PCLink = (() => {
     // directly, and would otherwise keep showing the position from whenever
     // the catalog was last fully refreshed instead of just now.
     const book = catalog.find((b) => b.id === serverId);
-    if (book) book.progress = { currentTime, currentChapterIndex, updatedAt: Date.now() };
+    if (book) book.progress = Object.assign({}, payload, { updatedAt: Date.now() });
     try {
       await fetch(baseUrl + 'api/books/' + encodeURIComponent(serverId) + '/progress', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ currentTime, currentChapterIndex }),
+        body: JSON.stringify(payload),
       });
     } catch (e) {}
   }

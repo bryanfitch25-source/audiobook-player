@@ -5,7 +5,7 @@
 // Bumped in lockstep with sw.js's CACHE constant. Shown in the UI so there is
 // never any ambiguity, after a service-worker update, about whether the code
 // actually running is the code that was just shipped.
-const APP_VERSION = 'the-pattern-v31'; // must exactly match CACHE in sw.js
+const APP_VERSION = 'the-pattern-v34'; // must exactly match CACHE in sw.js
 
 const DB_NAME = 'audiobook-player';
 const DB_VERSION = 2;
@@ -283,6 +283,11 @@ const DIAG_LOG_CAP = 500;
 
 async function checkpoint(label) {
   try { await idbPut(DIAG_LOG_STORE, { label, at: Date.now() }); } catch (e) {}
+  // Playback/lifecycle events (play/pause taps, visibility changes) now log
+  // here too, not just imports -- those fire far more often than an import
+  // ever did, so the cap has to be enforced on every write instead of only
+  // after a successful import, or the log would grow unbounded between them.
+  trimDiagLog();
 }
 async function readDiagLog() {
   try {
@@ -379,25 +384,37 @@ function normalizeBook(book) {
  * "My Computer" and "Library" be the same list with no separate add step. */
 function remoteToBookShape(rb) {
   const p = rb.progress || {};
-  return {
+  const base = {
     id: 'remote:' + rb.id,
+    type: rb.type || 'audiobook',
     title: rb.title,
     author: rb.author || '',
+    series: rb.series || null,
     seriesNumber: rb.seriesNumber || null,
+    addedDate: rb.addedDate || 0,
+    lastPlayed: p.updatedAt || rb.addedDate || 0,
+    sizeBytes: rb.sizeBytes || 0,
+    streamUrl: PCLink.streamUrlFor(rb.id),
+    sourceServerId: rb.id,
+    sourceServerUrl: PCLink.getBaseUrl(),
+  };
+  if (base.type === 'ebook') {
+    return Object.assign(base, {
+      cfi: p.cfi || rb.cfi || null,
+      percent: p.percent || rb.percent || 0,
+      bookmarks: p.bookmarks || rb.bookmarks || [],
+      highlights: p.highlights || rb.highlights || [],
+    });
+  }
+  return Object.assign(base, {
     chapters: (rb.chapters && rb.chapters.length)
       ? rb.chapters.map((c) => ({ name: c.name, start: c.start, duration: c.duration }))
       : [{ name: rb.title, start: 0, duration: rb.duration || 0 }],
     currentChapterIndex: p.currentChapterIndex || 0,
     currentTime: p.currentTime || 0,
-    addedDate: rb.addedDate || 0,
-    lastPlayed: p.updatedAt || rb.addedDate || 0,
     speed: 1,
-    sizeBytes: rb.sizeBytes || 0,
     gainDb: rb.gainDb || 0,
-    streamUrl: PCLink.streamUrlFor(rb.id),
-    sourceServerId: rb.id,
-    sourceServerUrl: PCLink.getBaseUrl(),
-  };
+  });
 }
 
 // ---------- state ----------
@@ -412,11 +429,29 @@ let searchQuery = '';
 let activeFilter = 'all';
 let currentAuthorView = null; // author name currently shown in view-author, or null
 
+// Audiobooks and ebooks are shown as two separate switchable sections
+// rather than one merged list -- persisted so the app reopens on whichever
+// one was last open.
+const LIBRARY_TYPE_KEY = 'library-type-filter';
+let libraryTypeFilter = localStorage.getItem(LIBRARY_TYPE_KEY) === 'ebook' ? 'ebook' : 'audiobook';
+
+function bookType(book) { return book.type === 'ebook' ? 'ebook' : 'audiobook'; }
+
+function setLibraryTypeFilter(type) {
+  libraryTypeFilter = type;
+  localStorage.setItem(LIBRARY_TYPE_KEY, type);
+  document.querySelectorAll('.type-tab').forEach((el) => {
+    el.classList.toggle('active', el.dataset.type === type);
+  });
+  renderLibrary();
+}
+
 // ---------- DOM ----------
 const $ = (id) => document.getElementById(id);
 const viewLibrary = $('view-library');
 const viewPlayer = $('view-player');
 const viewAuthor = $('view-author');
+const viewReader = $('view-reader');
 const audioEl = $('audio-el');
 
 const libraryList = $('library-list');
@@ -483,7 +518,10 @@ async function cleanupOrphanedBlobChunks() {
   try {
     const [allBooks, allBlobRecords] = await Promise.all([idbGetAll('books'), idbGetAll('chapterBlobs')]);
     const inUse = new Set();
-    for (const b of allBooks) for (const c of (b.chapters || [])) if (c.blobId) inUse.add(c.blobId);
+    for (const b of allBooks) {
+      for (const c of (b.chapters || [])) if (c.blobId) inUse.add(c.blobId);
+      if (b.blobId) inUse.add(b.blobId); // ebooks: one blob per book, not per chapter
+    }
 
     let removed = 0;
     for (const rec of allBlobRecords) {
@@ -525,9 +563,18 @@ function showVersion(pageVersion, swVersion) {
 }
 
 async function checkVersionMatch() {
+  // navigator.serviceWorker.ready only resolves once some worker is actually
+  // active -- if registration itself failed, or a fresh install's worker
+  // never gets past "waiting" for some reason, this promise just never
+  // settles at all. Left unguarded, that silently blanks the version display
+  // forever with nothing to show the failure ever happened. A timeout here
+  // guarantees showVersion() always runs, falling back to "no worker" rather
+  // than hanging.
+  const ready = navigator.serviceWorker.ready.catch(() => null);
+  const timedOut = new Promise((resolve) => setTimeout(() => resolve(null), 3000));
   try {
-    const reg = await navigator.serviceWorker.ready;
-    const controller = navigator.serviceWorker.controller;
+    const reg = await Promise.race([ready, timedOut]);
+    const controller = reg ? navigator.serviceWorker.controller : null;
     if (!controller) { showVersion(APP_VERSION, null); return; }
     const swVersion = await new Promise((resolve) => {
       const channel = new MessageChannel();
@@ -571,6 +618,7 @@ function buildCatalogEntries() {
 }
 
 function pctDone(book) {
+  if (book.type === 'ebook') return Math.max(0, Math.min(100, book.percent || 0));
   const totalDur = book.chapters.reduce((s, c) => s + (c.duration || 0), 0);
   const elapsed = book.chapters.slice(0, book.currentChapterIndex).reduce((s, c) => s + (c.duration || 0), 0) + (book.currentTime || 0);
   return totalDur > 0 ? Math.min(100, (elapsed / totalDur) * 100) : 0;
@@ -598,6 +646,11 @@ const UNKNOWN_AUTHOR = 'Unknown';
 async function renderLibrary() {
   library = (await idbGetAll('books')).map(normalizeBook);
   let entries = buildCatalogEntries();
+
+  // Importing entries have no book record yet to check a type on -- audio
+  // imports are the only kind that show a running progress row here (ebook
+  // imports finish too fast to need one), so they only belong in that tab.
+  entries = entries.filter((e) => (e.kind === 'importing' ? libraryTypeFilter === 'audiobook' : bookType(e.displayBook) === libraryTypeFilter));
 
   entries = entries.filter((e) => e.kind === 'importing' || matchesSearch(e.displayBook));
   const browsing = !searchQuery && activeFilter === 'all';
@@ -628,9 +681,10 @@ async function renderLibrary() {
 
 function updateEmptyStateText() {
   const connected = window.PCLink && PCLink.isConnected();
-  $('library-empty-text').textContent = connected ? 'No books yet.' : 'The Pattern holds no threads yet.';
+  const kind = libraryTypeFilter === 'ebook' ? 'ebooks' : 'audiobooks';
+  $('library-empty-text').textContent = connected ? `No ${kind} yet.` : 'The Pattern holds no threads yet.';
   $('library-empty-sub').textContent = connected
-    ? 'Import a book on your PC to see it appear here.'
+    ? `Import ${libraryTypeFilter === 'ebook' ? 'an ebook' : 'a book'} on your PC to see it appear here.`
     : 'Touch the Wheel above to bind a book, or connect to your PC in Settings.';
 }
 
@@ -674,13 +728,49 @@ function renderAuthorList(entries) {
   }
 }
 
-// The per-teller page: numeric series order within each half, unfinished
-// books first (what's actually left to read), a divider, then what's done.
+// Splits a list of entries into named-series clusters (each its own
+// heading, books in series order) followed by standalone books (no series
+// tag, alphabetical by title) -- so an author whose catalog spans several
+// sagas (Sanderson's Cosmere, say) reads as those sagas grouped together
+// rather than one flat number/title sort that interleaves them.
+function groupBySeries(entries) {
+  const bySeries = new Map();
+  const standalone = [];
+  for (const e of entries) {
+    const s = e.displayBook.series;
+    if (s) {
+      if (!bySeries.has(s)) bySeries.set(s, []);
+      bySeries.get(s).push(e);
+    } else {
+      standalone.push(e);
+    }
+  }
+  for (const list of bySeries.values()) list.sort((a, b) => compareBooksInOrder(a.displayBook, b.displayBook));
+  standalone.sort((a, b) => (a.displayBook.title || '').localeCompare(b.displayBook.title || ''));
+  const seriesNames = Array.from(bySeries.keys()).sort((a, b) => a.localeCompare(b));
+  return { seriesNames, bySeries, standalone };
+}
+
+function appendGroupedBooks(list, entries) {
+  const { seriesNames, bySeries, standalone } = groupBySeries(entries);
+  for (const name of seriesNames) {
+    const heading = document.createElement('div');
+    heading.className = 'series-heading';
+    heading.textContent = name;
+    list.appendChild(heading);
+    for (const e of bySeries.get(name)) list.appendChild(renderBookRow(e));
+  }
+  for (const e of standalone) list.appendChild(renderBookRow(e));
+}
+
+// The per-teller page: series grouped together (each its own heading, in
+// series order), standalone books below, unfinished first (what's actually
+// left to read), a divider, then what's done.
 function openAuthorView(author) {
   currentAuthorView = author;
   const entries = buildCatalogEntries().filter((e) => e.kind !== 'importing'
+    && bookType(e.displayBook) === libraryTypeFilter
     && ((e.displayBook.author || '').trim() || UNKNOWN_AUTHOR) === author);
-  entries.sort((a, b) => compareBooksInOrder(a.displayBook, b.displayBook));
 
   const unread = entries.filter((e) => pctDone(e.displayBook) < 99.5);
   const read = entries.filter((e) => pctDone(e.displayBook) >= 99.5);
@@ -688,14 +778,14 @@ function openAuthorView(author) {
   $('author-title').textContent = author;
   const list = $('author-book-list');
   list.innerHTML = '';
-  for (const e of unread) list.appendChild(renderBookRow(e));
+  appendGroupedBooks(list, unread);
   if (unread.length && read.length) {
     const divider = document.createElement('div');
     divider.className = 'author-divider';
     divider.textContent = 'Read';
     list.appendChild(divider);
   }
-  for (const e of read) list.appendChild(renderBookRow(e));
+  appendGroupedBooks(list, read);
 
   showView('author');
 }
@@ -704,7 +794,7 @@ function openAuthorView(author) {
 // touched and isn't finished yet, so picking back up never needs a search.
 function updateNowListening() {
   const card = $('now-listening');
-  const entries = buildCatalogEntries().filter((e) => e.kind !== 'importing');
+  const entries = buildCatalogEntries().filter((e) => e.kind !== 'importing' && bookType(e.displayBook) === libraryTypeFilter);
   let best = null;
   for (const e of entries) {
     const book = e.displayBook;
@@ -721,12 +811,17 @@ function updateNowListening() {
   $('now-listening-cover').textContent = (book.title || '?')[0].toUpperCase();
   $('now-listening-cover').style.background = ajah.color;
   $('now-listening-title').textContent = book.title;
-  const ch = book.chapters[book.currentChapterIndex];
-  $('now-listening-sub').textContent = ch ? ch.name : '';
+  if (book.type === 'ebook') {
+    $('now-listening-sub').textContent = Math.round(pctDone(book)) + '% read';
+  } else {
+    const ch = book.chapters[book.currentChapterIndex];
+    $('now-listening-sub').textContent = ch ? ch.name : '';
+  }
   $('now-listening-fill').style.width = pctDone(book) + '%';
 
   const cardEl = $('now-listening-card');
   cardEl.onclick = () => {
+    if (book.type === 'ebook') { if (best.kind === 'stream') openReaderWithBook(book); else openReader(book.id); return; }
     if (best.kind === 'stream') openPlayerWithBook(book);
     else openPlayer(book.id);
   };
@@ -749,27 +844,39 @@ function renderBookRow(entry, compact) {
   }
 
   const book = entry.displayBook;
+  const isEbook = book.type === 'ebook';
   const ajah = ajahFor(book.title || book.id);
   li.style.setProperty('--ajah', ajah.color);
-  const totalDur = book.chapters.reduce((s, c) => s + (c.duration || 0), 0);
-  const elapsed = book.chapters.slice(0, book.currentChapterIndex).reduce((s, c) => s + (c.duration || 0), 0) + (book.currentTime || 0);
   const pct = pctDone(book);
-  const remaining = Math.max(0, totalDur - elapsed);
-  const nCh = book.chapters.length;
   const badge = book.seriesNumber ? `<div class="series-badge">${escapeHtml(String(book.seriesNumber))}</div>` : '';
   const tag = entry.kind === 'stream' ? '<span class="stream-tag">Streaming</span>'
     : entry.kind === 'offline' ? '<span class="stream-tag offline-tag">Offline copy</span>' : '';
+
+  let subLine;
+  let authorLine;
+  if (isEbook) {
+    authorLine = book.author || 'Ebook';
+    subLine = pct >= 99.5 ? 'The Wheel turns' : `${Math.round(pct)}% read`;
+  } else {
+    const totalDur = book.chapters.reduce((s, c) => s + (c.duration || 0), 0);
+    const elapsed = book.chapters.slice(0, book.currentChapterIndex).reduce((s, c) => s + (c.duration || 0), 0) + (book.currentTime || 0);
+    const remaining = Math.max(0, totalDur - elapsed);
+    const nCh = book.chapters.length;
+    authorLine = book.author || `${nCh} chapter${nCh === 1 ? '' : 's'}`;
+    subLine = pct >= 99.5 ? 'The Wheel turns' : fmtTime(remaining) + ' remaining';
+  }
 
   li.innerHTML = `
     <div class="book-cover" style="background:linear-gradient(150deg, ${ajah.color}, rgba(0,0,0,0.75))">${badge}${escapeHtml((book.title || '?')[0].toUpperCase())}</div>
     <div class="book-meta">
       <div class="book-title">${escapeHtml(book.title)}${tag}</div>
-      <div class="book-author">${escapeHtml(book.author || `${nCh} chapter${nCh === 1 ? '' : 's'}`)}</div>
+      <div class="book-author">${escapeHtml(authorLine)}</div>
       <div class="book-progress-track"><div class="book-progress-fill" style="width:${pct}%"></div></div>
-      <div class="book-sub">${pct >= 99.5 ? 'The Wheel turns' : fmtTime(remaining) + ' remaining'}</div>
+      <div class="book-sub">${subLine}</div>
     </div>
   `;
   li.addEventListener('click', () => {
+    if (isEbook) { if (entry.kind === 'stream') openReaderWithBook(book); else openReader(book.id); return; }
     if (entry.kind === 'stream') openPlayerWithBook(book);
     else openPlayer(book.id);
   });
@@ -986,7 +1093,9 @@ function openStreakModal() {
     const book = e.displayBook;
     if (book.author) authors.add(book.author.trim());
     if (pctDone(book) >= 99.5) finished++;
-    elapsedSeconds += book.chapters.slice(0, book.currentChapterIndex).reduce((s, c) => s + (c.duration || 0), 0) + (book.currentTime || 0);
+    if (book.type !== 'ebook') {
+      elapsedSeconds += book.chapters.slice(0, book.currentChapterIndex).reduce((s, c) => s + (c.duration || 0), 0) + (book.currentTime || 0);
+    }
   }
   $('lib-stat-books').textContent = entries.length;
   $('lib-stat-finished').textContent = finished;
@@ -1013,6 +1122,7 @@ function showView(name) {
   viewLibrary.classList.toggle('active', name === 'library');
   viewAuthor.classList.toggle('active', name === 'author');
   viewPlayer.classList.toggle('active', name === 'player');
+  viewReader.classList.toggle('active', name === 'reader');
   if (name !== 'author') currentAuthorView = null;
   updateMiniPlayer();
   updateConnStatus();
@@ -1041,9 +1151,29 @@ function naturalSort(a, b) {
   return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
 }
 
+function isEpub(file) {
+  return /\.epub$/i.test(file.name || '');
+}
+
 async function handleFilesPicked(e) {
   const files = Array.from(e.target.files || []);
   if (!files.length) return;
+
+  // An EPUB is already in its final form -- no probing, no chapter-mark
+  // extraction, no conversion. Short-circuit straight to "ready to bind"
+  // rather than threading an ebook branch through all of that audio-specific
+  // logic below.
+  if (files.length === 1 && isEpub(files[0])) {
+    pickedFiles = files;
+    fileStatus = [{ state: 'epub', duration: 0 }];
+    if (!bookTitleInput.value) bookTitleInput.value = files[0].name.replace(/\.[^.]+$/, '');
+    renderPickedFiles();
+    $('convert-notice').classList.add('hidden');
+    btnConfirmAdd.textContent = 'Bind';
+    btnConfirmAdd.disabled = !bookTitleInput.value.trim();
+    return;
+  }
+
   pickedFiles = files.sort(naturalSort);
   fileStatus = pickedFiles.map(() => ({ state: 'checking', duration: 0 }));
 
@@ -1085,6 +1215,7 @@ function renderPickedFiles() {
       drm: ['bad', 'DRM'],
       done: ['ok', 'Added'],
       failed: ['bad', 'Failed'],
+      epub: ['ok', 'Ebook'],
     }[st.state] || ['checking', ''];
     const nMarks = (st.marks || []).length;
     const detail = nMarks > 1 ? `${nMarks} chapters` : fmtBytes(f.size);
@@ -1303,13 +1434,15 @@ async function convertToAac(file, onStatus, onProgress) {
 
 async function confirmAddBook() {
   if (!pickedFiles.length) return;
-  const title = bookTitleInput.value.trim() || 'Untitled Audiobook';
+  const isEbook = pickedFiles.length === 1 && isEpub(pickedFiles[0]);
+  const title = bookTitleInput.value.trim() || (isEbook ? 'Untitled Ebook' : 'Untitled Audiobook');
   const author = bookAuthorInput.value.trim();
   btnConfirmAdd.disabled = true;
   importProgress.classList.remove('hidden');
 
   try {
-    await confirmAddBookInner(title, author);
+    if (isEbook) await confirmAddEbookInner(title, author);
+    else await confirmAddBookInner(title, author);
   } catch (e) {
     await checkpoint('caught error during local import: ' + (e && e.message ? e.message : String(e)));
     importProgress.classList.add('hidden');
@@ -1421,6 +1554,46 @@ async function confirmAddBookInner(title, author) {
   }
 }
 
+/* Ebook counterpart to confirmAddBookInner -- one file, no probing, no
+ * conversion, no chapter derivation. The file goes straight into the same
+ * chunked blob store audio uses, just under a book record with no
+ * chapters/currentChapterIndex/duration/gainDb at all. */
+async function confirmAddEbookInner(title, author) {
+  const file = pickedFiles[0];
+  const bookId = uid();
+
+  await checkpoint(`local import: writing ebook "${file.name}" (${fmtBytes(file.size)}) in chunks`);
+  const blobId = uid();
+  importLabel.textContent = `Weaving "${file.name}"...`;
+  await idbPutBlobChunked(blobId, file, 'application/epub+zip', (done, count) => {
+    importFill.style.width = Math.round((done / count) * 100) + '%';
+    checkpoint(`local import: wrote chunk ${done}/${count} of ebook "${file.name}"`);
+  });
+  await checkpoint(`local import: finished writing ebook "${file.name}"`);
+
+  const book = {
+    id: bookId,
+    type: 'ebook',
+    title,
+    author,
+    blobId,
+    cfi: null,
+    percent: 0,
+    bookmarks: [],
+    highlights: [],
+    sizeBytes: file.size,
+    addedDate: Date.now(),
+    lastPlayed: Date.now(),
+  };
+  await idbPut('books', book);
+  clearDiagLogMarker();
+
+  importProgress.classList.add('hidden');
+  closeAddModal();
+  await renderLibrary();
+  await refreshStorageBar();
+}
+
 // ---------- keep offline (opt-in copy of a streamed book) ----------
 async function keepOffline() {
   if (!currentBook || !currentBook.streamUrl || currentBook.offline) return;
@@ -1472,6 +1645,7 @@ async function keepOffline() {
       id: uid(),
       title: original.title,
       author: original.author,
+      series: original.series || null,
       seriesNumber: original.seriesNumber,
       chapters: original.chapters.map((c) => ({ blobId, name: c.name, start: c.start, duration: c.duration })),
       currentChapterIndex: original.currentChapterIndex,
@@ -1572,7 +1746,7 @@ function updateChapterHeading() {
 function persistBookState() {
   if (!currentBook) return;
   if (currentBook.streamUrl && !currentBook.offline) {
-    if (window.PCLink) PCLink.pushProgress(currentBook.sourceServerId, currentBook.currentTime, currentBook.currentChapterIndex);
+    if (window.PCLink) PCLink.pushProgress(currentBook.sourceServerId, { currentTime: currentBook.currentTime, currentChapterIndex: currentBook.currentChapterIndex });
   } else {
     idbPut('books', currentBook);
   }
@@ -1696,6 +1870,31 @@ function pauseAudio() {
   audioEl.pause();
 }
 
+// play() rejects if it's called before the browser considers the tap that
+// triggered it a valid activation -- a lock-screen "play" tap normally does
+// count, but on some Android/WebView builds the very first call right after
+// the OS hands back audio focus loses that race and rejects once. A single
+// short retry clears this without the silent no-op the direct .catch(() =>
+// {}) call used to leave the lock screen stuck on.
+function playAudio() {
+  audioEl.play().then(() => {
+    checkpoint('playAudio: play() resolved');
+  }).catch((err) => {
+    const msg = err && err.message ? err.message : String(err);
+    checkpoint('playAudio: play() rejected (' + msg + '), retrying once');
+    console.warn('playAudio: play() rejected, retrying once', err);
+    setTimeout(() => {
+      audioEl.play().then(() => {
+        checkpoint('playAudio: retry resolved');
+      }).catch((err2) => {
+        const msg2 = err2 && err2.message ? err2.message : String(err2);
+        checkpoint('playAudio: retry also rejected (' + msg2 + ')');
+        console.warn('playAudio: retry also rejected', err2);
+      });
+    }, 300);
+  });
+}
+
 function scheduleResumeAttempt() {
   if (!pausedByInterruption || resumeAttempts >= 6) return;
   resumeAttempts++;
@@ -1706,7 +1905,7 @@ function scheduleResumeAttempt() {
 }
 
 function togglePlayPause() {
-  if (audioEl.paused) audioEl.play().catch(() => {});
+  if (audioEl.paused) playAudio();
   else pauseAudio();
 }
 
@@ -1762,7 +1961,12 @@ function saveProgress() {
  * currently open in the player. */
 async function removeBookRecordFromDevice(book) {
   if (book.streamUrl) await clearStreamBuffer(book.streamUrl);
-  const blobIds = Array.from(new Set(book.chapters.map((c) => c.blobId))).filter(Boolean);
+  // Ebooks keep one blob directly on the record (book.blobId); audiobooks
+  // keep one per chapter (possibly repeated across chapters that share a
+  // single-file blob).
+  const blobIds = book.type === 'ebook'
+    ? [book.blobId].filter(Boolean)
+    : Array.from(new Set(book.chapters.map((c) => c.blobId))).filter(Boolean);
   for (const id of blobIds) await idbDeleteBlobChunked(id);
   await idbDelete('books', book.id);
 
@@ -1773,6 +1977,10 @@ async function removeBookRecordFromDevice(book) {
     loadedBlobId = null;
     currentBook = null;
     if (viewPlayer.classList.contains('active')) showView('library');
+  }
+  if (typeof getCurrentReaderBook === 'function') {
+    const rb = getCurrentReaderBook();
+    if (rb && rb.id === book.id) closeReaderOnRemoval();
   }
 }
 
@@ -1874,8 +2082,8 @@ function updateMediaSessionMetadata() {
     artist: currentBook.author || currentBook.title,
     album: currentBook.title,
   });
-  navigator.mediaSession.setActionHandler('play', () => audioEl.play().catch(() => {}));
-  navigator.mediaSession.setActionHandler('pause', () => pauseAudio());
+  navigator.mediaSession.setActionHandler('play', () => { checkpoint('mediaSession: play tapped (hidden=' + document.hidden + ')'); playAudio(); });
+  navigator.mediaSession.setActionHandler('pause', () => { checkpoint('mediaSession: pause tapped (hidden=' + document.hidden + ')'); pauseAudio(); });
   navigator.mediaSession.setActionHandler('seekbackward', () => skipSeconds(-15));
   navigator.mediaSession.setActionHandler('seekforward', () => skipSeconds(30));
   navigator.mediaSession.setActionHandler('previoustrack', () => prevChapter());
@@ -1894,7 +2102,8 @@ function wireEvents() {
   $('btn-confirm-add').addEventListener('click', confirmAddBook);
   fileInput.addEventListener('change', handleFilesPicked);
   bookTitleInput.addEventListener('input', () => {
-    if (fileStatus.length) updateConvertNotice();
+    if (pickedFiles.length === 1 && isEpub(pickedFiles[0])) btnConfirmAdd.disabled = !bookTitleInput.value.trim();
+    else if (fileStatus.length) updateConvertNotice();
     else btnConfirmAdd.disabled = true;
   });
 
@@ -1977,6 +2186,7 @@ function wireEvents() {
   saveProgressTimer = setInterval(() => { if (!audioEl.paused) saveProgress(); }, 10000);
 
   document.addEventListener('visibilitychange', () => {
+    checkpoint('visibilitychange: hidden=' + document.hidden + ', audioPaused=' + audioEl.paused);
     if (document.hidden) { saveProgress(); return; }
     // Coming back to the foreground is exactly when an interruption (a call
     // ending, dismissing Siri) typically clears -- worth an immediate retry
@@ -1987,6 +2197,12 @@ function wireEvents() {
     }
   });
   window.addEventListener('beforeunload', () => saveProgress());
+
+  // ---------- audiobook / ebook section switcher ----------
+  document.querySelectorAll('.type-tab').forEach((tab) => {
+    tab.classList.toggle('active', tab.dataset.type === libraryTypeFilter);
+    tab.addEventListener('click', () => setLibraryTypeFilter(tab.dataset.type));
+  });
 
   // ---------- search / filter ----------
   $('btn-search-toggle').addEventListener('click', () => $('search-bar').classList.toggle('hidden'));

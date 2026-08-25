@@ -155,6 +155,30 @@ body::before {
 .conn-status.hidden { display: none; }
 .conn-status.inline { margin: 0 0 16px; width: 100%; text-align: center; }
 
+/* ---------- audiobook / ebook section switcher ---------- */
+.type-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 0 20px 16px;
+  background: var(--leather);
+  border: 1px solid rgba(201,163,78,0.22);
+  border-radius: 8px;
+  padding: 4px;
+}
+.type-tab {
+  flex: 1;
+  background: none;
+  border: none;
+  border-radius: 5px;
+  color: var(--parchment-dim);
+  font-family: var(--serif);
+  font-size: 13.5px;
+  letter-spacing: 0.03em;
+  padding: 9px 0;
+}
+.type-tab.active { background: var(--gold); color: var(--ink); font-weight: 600; }
+.type-tab:active { opacity: 0.8; }
+
 /* ---------- search / filter ---------- */
 .search-bar { margin: 0 20px 16px; }
 .search-bar.hidden { display: none; }
@@ -466,6 +490,15 @@ body::before {
   background: linear-gradient(90deg, var(--gold-dim), transparent);
 }
 
+.series-heading {
+  margin: 16px 6px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--gold-dim);
+}
+.series-heading:first-child { margin-top: 4px; }
+
 /* ---------- storage ---------- */
 .storage-bar { display: flex; align-items: center; gap: 10px; padding: 0 20px 14px; }
 .storage-bar.hidden { display: none; }
@@ -502,11 +535,11 @@ body::before {
 }
 
 .app-version {
-  text-align: center;
-  font-size: 10px;
-  color: rgba(162,145,122,0.5);
+  text-align: left;
+  font-size: 11.5px;
+  color: var(--parchment-dim);
   letter-spacing: 0.04em;
-  margin: 6px 20px 0;
+  margin: 0;
   font-style: normal;
 }
 
@@ -870,5 +903,74 @@ input[type="text"]::placeholder { color: rgba(162,145,122,0.6); }
 .btn.primary:disabled { opacity: 0.35; }
 .btn.secondary { background: transparent; color: var(--parchment-dim); border-color: rgba(201,163,78,0.3); }
 .btn:active { opacity: 0.7; }
+
+/* ---------- reader ---------- */
+/* The reader view breaks out of #app's narrow 560px column -- comfortable
+ * reading wants the full viewport width, unlike every other view here. */
+#view-reader { max-width: none; }
+#view-reader.active { position: fixed; inset: 0; z-index: 5; background: var(--ink); display: flex; flex-direction: column; }
+#view-reader .topbar { max-width: 720px; margin: 0 auto; width: 100%; }
+
+.reader-viewport { flex: 1; position: relative; max-width: 720px; margin: 0 auto; width: 100%; min-height: 0; }
+.reader-pane { width: 100%; height: 100%; }
+.reader-tap-zone { position: absolute; top: 0; bottom: 0; width: 15%; background: none; border: none; z-index: 2; }
+.reader-tap-prev { left: 0; }
+.reader-tap-next { right: 0; }
+
+.reader-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 720px;
+  margin: 0 auto;
+  width: 100%;
+  padding: 8px 20px calc(10px + var(--safe-bottom));
+}
+.reader-progress-label, .reader-time-left { font-size: 11px; color: var(--parchment-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.reader-time-left { flex-shrink: 0; }
+#reader-progress-scrub { flex: 1; }
+#view-reader .keep-offline-btn { max-width: 720px; margin-left: auto; margin-right: auto; }
+
+.stepper-row { display: flex; align-items: center; gap: 14px; }
+.stepper-btn { flex: none; width: 44px; padding: 10px 0; }
+.stepper-value { flex: 1; text-align: center; color: var(--parchment); font-variant-numeric: tabular-nums; }
+
+.theme-swatch-row { display: flex; gap: 12px; }
+.theme-swatch {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 2px solid rgba(201,163,78,0.3);
+}
+.theme-swatch.active { border-color: var(--gold-bright); }
+.theme-swatch.parchment-theme { background: #ece0c8; }
+.theme-swatch.night-theme { background: #171310; }
+
+.highlight-picker {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: linear-gradient(180deg, var(--leather-2), var(--ink-2));
+  border: 1px solid var(--gold-dim);
+  border-radius: 20px;
+  padding: 8px 12px;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.5);
+}
+.highlight-picker.hidden { display: none; }
+.highlight-swatch { width: 24px; height: 24px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.3); }
+.highlight-lookup {
+  background: none;
+  border: none;
+  color: var(--gold-bright);
+  font-size: 12.5px;
+  font-family: var(--serif);
+  padding: 0 4px;
+  white-space: nowrap;
+}
 
 .hidden { display: none !important; }

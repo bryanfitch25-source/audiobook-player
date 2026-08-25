@@ -1,6 +1,7 @@
-const CACHE = 'the-pattern-v31';
+const CACHE = 'the-pattern-v34';
 const SHELL = [
-  './', './index.html', './style.css', './app.js', './metadata.js', './computer.js', './manifest.json',
+  './', './index.html', './style.css', './app.js', './metadata.js', './computer.js', './reader.js', './manifest.json',
+  './vendor/epubjs/jszip.min.js', './vendor/epubjs/epub.min.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
 ];
 

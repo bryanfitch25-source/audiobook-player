@@ -929,7 +929,12 @@ input[type="text"]::placeholder { color: rgba(162,145,122,0.6); }
 .reader-progress-label, .reader-time-left { font-size: 11px; color: var(--parchment-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .reader-time-left { flex-shrink: 0; }
 #reader-progress-scrub { flex: 1; }
-#view-reader .keep-offline-btn { max-width: 720px; margin-left: auto; margin-right: auto; }
+/* .btn's base rule sets flex:1 for the common case of sitting next to a
+ * sibling button in a modal's flex row -- but #view-reader is itself a flex
+ * *column*, so without overriding it here this button inherits that flex:1
+ * and grows to fill all remaining vertical space in the column instead of
+ * sizing to its own content, the way it correctly does everywhere else. */
+#view-reader .keep-offline-btn { flex: none; max-width: 720px; margin-left: auto; margin-right: auto; }
 
 .stepper-row { display: flex; align-items: center; gap: 14px; }
 .stepper-btn { flex: none; width: 44px; padding: 10px 0; }

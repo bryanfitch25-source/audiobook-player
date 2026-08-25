@@ -916,6 +916,35 @@ input[type="text"]::placeholder { color: rgba(162,145,122,0.6); }
 .reader-tap-zone { position: absolute; top: 0; bottom: 0; width: 15%; background: none; border: none; z-index: 2; }
 .reader-tap-prev { left: 0; }
 .reader-tap-next { right: 0; }
+/* Sits behind the two edge zones (they take the outer 15% each) so a tap
+ * anywhere in the middle 70% -- the natural place to tap when you're not
+ * trying to turn a page -- toggles full screen instead of doing nothing. */
+.reader-tap-center { left: 15%; right: 15%; width: auto; z-index: 1; }
+
+/* Full screen: hides the chrome around the reading pane so it fills the
+ * whole view. #reader-viewport already has flex:1 in the surrounding flex
+ * column, so hiding its siblings is all that's needed for it to expand into
+ * the freed space -- no separate sizing rule required here. */
+.reader-exit-fullscreen {
+  position: fixed;
+  top: calc(14px + var(--safe-top));
+  right: 14px;
+  z-index: 6;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(13,11,9,0.55);
+  border: 1px solid rgba(201,163,78,0.35);
+  color: var(--parchment);
+  font-size: 15px;
+}
+.reader-exit-fullscreen.hidden { display: none; }
+#view-reader.reader-fullscreen .topbar,
+#view-reader.reader-fullscreen .reader-footer,
+#view-reader.reader-fullscreen .keep-offline-btn,
+#view-reader.reader-fullscreen #reader-conn-status {
+  display: none;
+}
 
 .reader-footer {
   display: flex;

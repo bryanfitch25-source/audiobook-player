@@ -67,6 +67,7 @@ async function openReaderWithBook(book) {
   $('reader-title').textContent = book.title;
   showView('reader');
   updateConnStatus();
+  setReaderFullscreen(false); // always open with chrome visible, regardless of how the last book was left
 
   const isPureStream = !!(book.streamUrl && !book.offline);
   $('btn-reader-keep-offline').classList.toggle('hidden', !isPureStream);
@@ -242,6 +243,24 @@ function closeReaderOnRemoval() {
 function wireReaderTapZones() {
   $('reader-tap-prev').onclick = () => { if (rendition) rendition.prev(); };
   $('reader-tap-next').onclick = () => { if (rendition) rendition.next(); };
+  $('reader-tap-center').onclick = () => toggleReaderFullscreen();
+}
+
+// Hides the topbar/progress-bar/keep-offline chrome so the reading pane
+// fills the screen -- toggled via the topbar button, a tap in the middle of
+// the page (the standard ereader gesture: edges turn pages, center toggles
+// chrome), or the small always-visible X in the corner while full screen is
+// on, so there's never a state with no way back out.
+function setReaderFullscreen(on) {
+  viewReader.classList.toggle('reader-fullscreen', on);
+  $('btn-reader-exit-fullscreen').classList.toggle('hidden', !on);
+  // The pane's available height changes when the chrome above/below it is
+  // hidden or shown; epub.js paginates against whatever size it last saw,
+  // so it has to be told explicitly once the layout has actually settled.
+  if (rendition) requestAnimationFrame(() => requestAnimationFrame(() => rendition.resize()));
+}
+function toggleReaderFullscreen() {
+  setReaderFullscreen(!viewReader.classList.contains('reader-fullscreen'));
 }
 
 // ---------- keep offline / remove ----------
@@ -489,8 +508,12 @@ function wireReaderEvents() {
   $('btn-reader-back').addEventListener('click', closeReader);
   $('btn-reader-keep-offline').addEventListener('click', keepOfflineEbook);
 
-  $('reader-tap-prev').addEventListener('click', () => { if (rendition) rendition.prev(); });
-  $('reader-tap-next').addEventListener('click', () => { if (rendition) rendition.next(); });
+  // Tap zones (prev/next/center) are wired per-book-open by
+  // wireReaderTapZones() instead of here, since .onclick assignment there
+  // safely replaces itself on each open rather than stacking duplicate
+  // addEventListener handlers across repeated opens.
+  $('btn-reader-fullscreen').addEventListener('click', () => toggleReaderFullscreen());
+  $('btn-reader-exit-fullscreen').addEventListener('click', () => setReaderFullscreen(false));
 
   $('btn-reader-toc').addEventListener('click', openReaderToc);
   $('btn-close-reader-toc').addEventListener('click', () => $('modal-reader-toc').classList.add('hidden'));

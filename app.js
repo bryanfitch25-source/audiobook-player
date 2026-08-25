@@ -5,7 +5,7 @@
 // Bumped in lockstep with sw.js's CACHE constant. Shown in the UI so there is
 // never any ambiguity, after a service-worker update, about whether the code
 // actually running is the code that was just shipped.
-const APP_VERSION = 'the-pattern-v34'; // must exactly match CACHE in sw.js
+const APP_VERSION = 'the-pattern-v35'; // must exactly match CACHE in sw.js
 
 const DB_NAME = 'audiobook-player';
 const DB_VERSION = 2;
@@ -534,11 +534,28 @@ async function cleanupOrphanedBlobChunks() {
   } catch (e) {}
 }
 
+// The browser checks for a new sw.js on its own schedule, which on at least
+// iOS Safari can sit stale for a long time even after a real deploy went out
+// -- the page keeps loading, keeps looking "up to date" by its own account,
+// while every asset it's actually being served is whatever an old worker
+// cached weeks ago. Two things fix that: forcing an update check on every
+// launch instead of waiting for the browser to get around to it, and
+// reloading once a new worker actually takes over so the fresh code and
+// fresh markup are never left half-applied against each other.
+let reloadedForServiceWorkerUpdate = false;
+
 function registerServiceWorker() {
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      reg.update().catch(() => {});
+    }).catch(() => {});
     checkVersionMatch();
-    navigator.serviceWorker.addEventListener('controllerchange', checkVersionMatch);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      checkVersionMatch();
+      if (reloadedForServiceWorkerUpdate) return;
+      reloadedForServiceWorkerUpdate = true;
+      location.reload();
+    });
   } else {
     showVersion(APP_VERSION, null);
   }
@@ -2225,6 +2242,28 @@ function wireEvents() {
   const bufferSelect = $('buffer-window-select');
   bufferSelect.value = String(STREAM_BUFFER_AHEAD_SECONDS / 60);
   bufferSelect.addEventListener('change', (e) => setBufferMinutes(Number(e.target.value)));
+
+  // Unregisters every service worker for this origin and empties every
+  // Cache Storage bucket it owns, then reloads -- the manual escape hatch
+  // for exactly the state a stuck-old-worker leaves the app in, since
+  // waiting on the browser's own update check isn't always reliable enough
+  // to trust on its own (see registerServiceWorker's comment above).
+  $('btn-force-update').addEventListener('click', async () => {
+    const btn = $('btn-force-update');
+    btn.disabled = true;
+    btn.textContent = 'Updating...';
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        for (const reg of regs) await reg.unregister();
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        for (const key of keys) await caches.delete(key);
+      }
+    } catch (e) {}
+    location.reload();
+  });
 
   // ---------- listening streak ----------
   $('btn-streak').addEventListener('click', openStreakModal);

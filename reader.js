@@ -36,8 +36,8 @@ function registerReaderThemes(rendition) {
     'a, a:visited': { color: '#6d5729 !important' },
   });
   rendition.themes.register('night', {
-    body: { background: '#171310 !important', color: '#ece0c8 !important' },
-    'a, a:visited': { color: '#e8c979 !important' },
+    body: { background: '#111d36 !important', color: '#e9eef5 !important' },
+    'a, a:visited': { color: '#e3eaf5 !important' },
   });
 }
 

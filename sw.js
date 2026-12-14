@@ -1,4 +1,4 @@
-const CACHE = 'the-pattern-v37';
+const CACHE = 'the-pattern-v38';
 const SHELL = [
   './', './index.html', './style.css', './app.js', './metadata.js', './computer.js', './reader.js', './manifest.json',
   './vendor/epubjs/jszip.min.js', './vendor/epubjs/epub.min.js',

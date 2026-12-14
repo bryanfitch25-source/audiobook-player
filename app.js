@@ -5,7 +5,7 @@
 // Bumped in lockstep with sw.js's CACHE constant. Shown in the UI so there is
 // never any ambiguity, after a service-worker update, about whether the code
 // actually running is the code that was just shipped.
-const APP_VERSION = 'the-pattern-v37'; // must exactly match CACHE in sw.js
+const APP_VERSION = 'the-pattern-v39'; // must exactly match CACHE in sw.js
 
 const DB_NAME = 'audiobook-player';
 const DB_VERSION = 2;
@@ -1612,50 +1612,84 @@ async function confirmAddEbookInner(title, author) {
 }
 
 // ---------- keep offline (opt-in copy of a streamed book) ----------
+/* Downloads a streamed file straight into IndexedDB, one 4MB range request at a
+ * time, so only one piece is ever held in memory (books run up to 3GB, far past
+ * what an iPhone tab survives holding whole). ?offline=1 tells sw.js to stay out
+ * of the way. A piece that fails or stalls is retried once the app is back on
+ * screen, since iOS suspends downloads when the screen locks. */
+const OFFLINE_PIECE_TRIES = 5;
+
+async function fetchPiece(url, start) {
+  for (let attempt = 1; ; attempt++) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 60000);
+    try {
+      const res = await fetch(url, {
+        headers: { Range: `bytes=${start}-${start + BLOB_CHUNK_BYTES - 1}` },
+        cache: 'no-store',
+        signal: abort.signal,
+      });
+      if (res.status !== 206) throw new Error('the PC answered ' + res.status);
+      const total = Number((/\/(\d+)$/.exec(res.headers.get('Content-Range') || '') || [])[1]);
+      if (!total) throw new Error('the PC did not say how big the book is');
+      return { blob: await res.blob(), total, type: res.headers.get('Content-Type') };
+    } catch (e) {
+      if (attempt >= OFFLINE_PIECE_TRIES) throw new Error('lost the connection to the PC (' + e.message + ')');
+      while (document.hidden) await new Promise((r) => setTimeout(r, 1000));
+      await new Promise((r) => setTimeout(r, attempt * 2000));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+async function downloadToIdb(streamUrl, blobId, fallbackType, sizeHint, onProgress) {
+  if (sizeHint && navigator.storage && navigator.storage.estimate) {
+    const { usage, quota } = await navigator.storage.estimate();
+    if (quota && sizeHint > quota - usage) {
+      throw new Error(`not enough space: this book is ${fmtBytes(sizeHint)} and the app is only allowed ${fmtBytes(quota - usage)} more`);
+    }
+  }
+  let wakeLock = null;
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  const url = streamUrl + '?offline=1';
+  let type = fallbackType;
+  let received = 0;
+  let total = 0;
+  let count = 0;
+  try {
+    do {
+      const piece = await fetchPiece(url, received);
+      if (!piece.blob.size) throw new Error('the PC sent an empty piece');
+      total = piece.total;
+      type = piece.type || type;
+      await idbPut('chapterBlobs', { id: `${blobId}#${count}`, blob: piece.blob });
+      count++;
+      received += piece.blob.size;
+      onProgress(received, total);
+    } while (received < total);
+    if (received !== total) throw new Error('the download came out the wrong size');
+    await idbPut('chapterBlobs', { id: blobId, type, chunkCount: count, size: total, isChunked: true });
+    return total;
+  } catch (e) {
+    try { for (let i = 0; i < count; i++) await idbDelete('chapterBlobs', `${blobId}#${i}`); } catch (e2) {}
+    throw e;
+  } finally {
+    if (wakeLock) wakeLock.release().catch(() => {});
+  }
+}
+
 async function keepOffline() {
   if (!currentBook || !currentBook.streamUrl || currentBook.offline) return;
   const btn = $('btn-keep-offline');
   const original = currentBook;
   btn.disabled = true;
+  btn.textContent = 'Starting download...';
   try {
-    await checkpoint(`keep offline: fetching "${original.title}"`);
-    const res = await fetch(original.streamUrl);
-    if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
-    const contentType = res.headers.get('content-type') || 'application/octet-stream';
-    const total = Number(res.headers.get('content-length')) || original.sizeBytes || 0;
-
-    // Same bounded-memory flush pattern the old download path used: hold
-    // only a few MB of raw chunks in JS at a time, not the whole file.
-    const FLUSH_BYTES = 8 * 1024 * 1024;
-    const reader = res.body.getReader();
-    const parts = [];
-    let buffer = [];
-    let bufferedBytes = 0;
-    let received = 0;
-    const flush = () => {
-      if (!buffer.length) return;
-      parts.push(new Blob(buffer, { type: contentType }));
-      buffer = [];
-      bufferedBytes = 0;
-    };
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer.push(value);
-      bufferedBytes += value.length;
-      received += value.length;
-      if (bufferedBytes >= FLUSH_BYTES) flush();
-      const pct = total ? Math.round((received / total) * 100) : 0;
-      btn.textContent = `Keeping offline... ${pct}%`;
-    }
-    flush();
-    const blob = new Blob(parts, { type: contentType });
-    parts.length = 0;
-
-    await checkpoint(`keep offline: writing "${original.title}" to IndexedDB in chunks (${fmtBytes(blob.size)})`);
+    checkpoint(`keep offline: fetching "${original.title}"`);
     const blobId = uid();
-    await idbPutBlobChunked(blobId, blob, contentType, (done, count) => {
-      btn.textContent = `Saving... ${Math.round((done / count) * 100)}%`;
+    await downloadToIdb(original.streamUrl, blobId, 'audio/mp4', original.sizeBytes, (done, total) => {
+      btn.textContent = `Downloading ${Math.floor((done / total) * 100)}% (${fmtBytes(done)} of ${fmtBytes(total)})`;
     });
 
     const record = {
@@ -1679,10 +1713,13 @@ async function keepOffline() {
     await idbPut('books', record);
     clearDiagLogMarker();
 
-    currentBook = normalizeBook(record);
-    loadedBlobId = null; // force loadChapter to re-source from the new local blob next time it plays
-    btn.classList.add('hidden');
-    $('btn-delete-book').classList.remove('hidden');
+    // Another book may have been opened while this one was downloading.
+    if (currentBook && currentBook.id === original.id) {
+      currentBook = normalizeBook(record);
+      loadedBlobId = null; // force loadChapter to re-source from the new local blob next time it plays
+      btn.classList.add('hidden');
+      $('btn-delete-book').classList.remove('hidden');
+    }
     updateConnStatus();
     await renderLibrary();
     await refreshStorageBar();

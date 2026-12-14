@@ -1,4 +1,4 @@
-const CACHE = 'the-pattern-v38';
+const CACHE = 'the-pattern-v39';
 const SHELL = [
   './', './index.html', './style.css', './app.js', './metadata.js', './computer.js', './reader.js', './manifest.json',
   './vendor/epubjs/jszip.min.js', './vendor/epubjs/epub.min.js',
@@ -22,7 +22,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && /^(the-pattern-|stream-buf:)/.test(k)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -123,7 +123,9 @@ async function handleStreamFileFetch(request) {
 
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
-  const pathname = new URL(e.request.url).pathname;
+  const { pathname, searchParams } = new URL(e.request.url);
+  // "Keep offline" downloads go straight to the network (see downloadToIdb).
+  if (searchParams.has('offline')) return;
 
   if (STREAM_FILE_RE.test(pathname)) {
     e.respondWith(handleStreamFileFetch(e.request));

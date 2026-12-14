@@ -269,43 +269,12 @@ async function keepOfflineEbook() {
   const btn = $('btn-reader-keep-offline');
   const original = currentReaderBook;
   btn.disabled = true;
+  btn.textContent = 'Starting download...';
   try {
-    await checkpoint(`reader: keep offline: fetching "${original.title}"`);
-    const res = await fetch(original.streamUrl);
-    if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
-    const contentType = res.headers.get('content-type') || 'application/epub+zip';
-    const total = Number(res.headers.get('content-length')) || original.sizeBytes || 0;
-
-    const FLUSH_BYTES = 8 * 1024 * 1024;
-    const reader = res.body.getReader();
-    const parts = [];
-    let buffer = [];
-    let bufferedBytes = 0;
-    let received = 0;
-    const flush = () => {
-      if (!buffer.length) return;
-      parts.push(new Blob(buffer, { type: contentType }));
-      buffer = [];
-      bufferedBytes = 0;
-    };
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer.push(value);
-      bufferedBytes += value.length;
-      received += value.length;
-      if (bufferedBytes >= FLUSH_BYTES) flush();
-      const pct = total ? Math.round((received / total) * 100) : 0;
-      btn.textContent = `Keeping offline... ${pct}%`;
-    }
-    flush();
-    const blob = new Blob(parts, { type: contentType });
-    parts.length = 0;
-
-    await checkpoint(`reader: keep offline: writing "${original.title}" to IndexedDB (${fmtBytes(blob.size)})`);
+    checkpoint(`reader: keep offline: fetching "${original.title}"`);
     const blobId = uid();
-    await idbPutBlobChunked(blobId, blob, contentType, (done, count) => {
-      btn.textContent = `Saving... ${Math.round((done / count) * 100)}%`;
+    const size = await downloadToIdb(original.streamUrl, blobId, 'application/epub+zip', original.sizeBytes, (done, total) => {
+      btn.textContent = `Downloading ${Math.floor((done / total) * 100)}% (${fmtBytes(done)} of ${fmtBytes(total)})`;
     });
 
     const record = {
@@ -320,7 +289,7 @@ async function keepOfflineEbook() {
       percent: original.percent || 0,
       bookmarks: original.bookmarks || [],
       highlights: original.highlights || [],
-      sizeBytes: blob.size,
+      sizeBytes: size,
       addedDate: Date.now(),
       lastPlayed: Date.now(),
       offline: true,
@@ -331,8 +300,10 @@ async function keepOfflineEbook() {
     await idbPut('books', record);
     clearDiagLogMarker();
 
-    currentReaderBook = record;
-    btn.classList.add('hidden');
+    if (currentReaderBook && currentReaderBook.id === original.id) {
+      currentReaderBook = record;
+      btn.classList.add('hidden');
+    }
     updateConnStatus();
     await renderLibrary();
     await refreshStorageBar();

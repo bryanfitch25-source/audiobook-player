@@ -39,8 +39,10 @@ if (-not (Test-Path (Join-Path $here '.git'))) {
 # server/ is the PC-side library server: it never needs to be publicly hosted,
 # and server/data/secret.txt is the access token gating that server -- publishing
 # it would defeat the whole point of the token.
+# CHANGELOG.md and ROLLBACK.md describe how the PC server is set up.
 # GitHub Pages needs a public repo on a free plan, so all of this stays excluded.
-@('ACCOUNTS.txt', 'server/', '*.zip', '.DS_Store', 'Thumbs.db') |
+# This list overwrites .gitignore on every run, so add new exclusions here.
+@('ACCOUNTS.txt', 'CHANGELOG.md', 'ROLLBACK.md', '*.docx', 'server/', '*.zip', '.DS_Store', 'Thumbs.db') |
   Set-Content -Encoding utf8 (Join-Path $here '.gitignore')
 
 # Keep git quiet about line endings and treat the wasm as binary.
@@ -57,7 +59,7 @@ if (-not $haveName) {
   Write-Host "Set commit identity for this repo to $user (noreply email)." -ForegroundColor DarkGray
 }
 
-foreach ($sensitive in @('ACCOUNTS.txt', 'server')) {
+foreach ($sensitive in @('ACCOUNTS.txt', 'CHANGELOG.md', 'ROLLBACK.md', 'server')) {
   $tracked = git ls-files $sensitive 2>$null
   if ($tracked) {
     git rm -r --cached $sensitive --quiet 2>&1 | Out-Null

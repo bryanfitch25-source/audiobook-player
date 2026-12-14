@@ -1,4 +1,7 @@
 ﻿ACCOUNTS.txt
+CHANGELOG.md
+ROLLBACK.md
+*.docx
 server/
 *.zip
 .DS_Store
